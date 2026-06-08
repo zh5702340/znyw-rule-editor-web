@@ -20,8 +20,8 @@ export function deleteChain(ids) {
   return request.delete(`/ruleEngine/chain/${ids}`)
 }
 
-export function executeChain(data) {
-  return request.post('/ruleEngine/chain/execute', data)
+export function executeChain(chainId) {
+  return request.post(`/ruleEngine/chain/execute/${chainId}`, {})
 }
 
 export function listSignals(deviceCodePath) {

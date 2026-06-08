@@ -65,6 +65,7 @@
       <div class="toolbar">
         <el-button type="primary" size="small" :icon="CircleCheck" @click="saveCurrentChain">保存</el-button>
         <el-button type="success" size="small" :icon="VideoPlay" @click="executeChain">执行</el-button>
+        <el-button size="small" :icon="Brush" @click="clearExecutionHighlight" title="清除执行高亮">清除高亮</el-button>
         <el-divider direction="vertical" />
         <el-button size="small" :icon="RefreshLeft" :disabled="!canUndo" @click="undo" title="撤销 (Ctrl+Z)" />
         <el-button size="small" :icon="RefreshRight" :disabled="!canRedo" @click="redo" title="重做 (Ctrl+Y)" />
@@ -191,15 +192,21 @@
     </el-dialog>
 
     <!-- 执行结果弹窗 -->
-    <el-dialog v-model="execDialogVisible" title="执行结果" width="600px">
+    <el-dialog v-model="execDialogVisible" title="执行结果" width="1000px" @closed="destroyExecGraph">
       <div v-if="execResult">
-        <p><strong>最终结果:</strong> <el-tag :type="execResult.finalResult ? 'success' : 'danger'">{{ execResult.finalResult }}</el-tag></p>
+        <p><strong>最终结果:</strong> <el-tag :type="execResult.finalResult === true ? 'success' : 'danger'">{{ execResult.finalResult === true ? '成功' : '失败' }}</el-tag></p>
+        <div ref="execGraphContainer" class="exec-graph-container" style="width: 100%; height: 420px; margin-top: 12px; border: 1px solid #ebeef5; border-radius: 4px; background: #fafafa;"></div>
         <el-table :data="execResult.nodeResults" size="small" style="margin-top: 12px;">
-          <el-table-column prop="nodeId" label="节点ID" />
-          <el-table-column prop="nodeName" label="节点名称" />
-          <el-table-column prop="result" label="结果">
+          <el-table-column prop="nodeId" label="节点ID" width="160" show-overflow-tooltip />
+          <el-table-column prop="nodeName" label="节点名称" width="80" />
+          <el-table-column prop="result" label="结果" width="60" align="center">
             <template #default="scope">
-              <el-tag :type="scope.row.result ? 'success' : 'info'" size="small">{{ scope.row.result }}</el-tag>
+              <el-tag
+                :type="scope.row.result === true ? 'success' : (scope.row.result === false ? 'danger' : 'info')"
+                size="small"
+              >
+                {{ scope.row.result === true ? '是' : (scope.row.result === false ? '否' : '-') }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column prop="message" label="消息" show-overflow-tooltip />
@@ -231,7 +238,7 @@ import {
   CircleCheck, VideoPlay, RefreshLeft, RefreshRight,
   CopyDocument, DocumentCopy, Delete, FullScreen,
   ZoomIn, ZoomOut, Aim, ScaleToOriginal,
-  DeleteFilled, QuestionFilled, Plus, Edit
+  DeleteFilled, QuestionFilled, Plus, Edit, Brush
 } from '@element-plus/icons-vue'
 import { listChains, getChainDetail, saveChain, updateChain, deleteChain, executeChain as executeChainApi, listSignals } from '../api/ruleEngine'
 import { getDeviceTreeStructure } from '../api/deviceTree'
@@ -288,6 +295,8 @@ const conditionConfig = reactive({
 
 const execDialogVisible = ref(false)
 const execResult = ref(null)
+const execGraphContainer = ref(null)
+let execGraph = null
 
 const canUndo = ref(false)
 const canRedo = ref(false)
@@ -322,8 +331,8 @@ const shortcutList = [
 // 注册节点
 Graph.registerNode('rule-node', {
   inherit: 'rect',
-  width: 120,
-  height: 40,
+  width: 156,
+  height: 52,
   attrs: {
     body: {
       rx: 4,
@@ -335,7 +344,7 @@ Graph.registerNode('rule-node', {
     label: {
       fill: '#333',
       fontSize: 12,
-      textWrap: { width: 110, ellipsis: true }
+      textWrap: { width: 146, ellipsis: true }
     }
   },
   ports: {
@@ -647,6 +656,7 @@ async function loadChain(row) {
       })
     }
     layoutTree()
+    clearExecutionHighlight()
   } catch (e) {
     ElMessage.error('加载规则链失败: ' + e.message)
   }
@@ -695,8 +705,8 @@ function addNode(type, x, y, parentNode = null) {
   } else {
     const center = graph.getGraphArea()
     const offset = nodeAddCount.value * 30
-    nx = center.x + center.width / 2 - 60 + offset
-    ny = center.y + center.height / 2 - 20 + offset
+    nx = center.x + center.width / 2 - 78 + offset
+    ny = center.y + center.height / 2 - 26 + offset
     nodeAddCount.value++
   }
 
@@ -786,7 +796,7 @@ function layoutTree() {
   const subtreeHeight = new Map()
   const nodeY = new Map()
   const nodeX = new Map()
-  const LEVEL_GAP = 220  // 层级水平间距
+  const LEVEL_GAP = 286  // 层级水平间距
   const NODE_GAP = 60    // 节点垂直间距
 
   // 后序遍历计算每棵子树需要的"单位高度"
@@ -874,6 +884,76 @@ function clearCanvas() {
   }
   selectedNode.value = null
   nodeAddCount.value = 0
+}
+
+function highlightExecutionResult(nodeResults) {
+  if (!graph || !nodeResults) return
+  clearExecutionHighlight()
+  nodeResults.forEach(item => {
+    const node = graph.getNodes().find(n => {
+      const data = n.getData() || {}
+      return data.nodeId === item.nodeId
+    })
+    if (node) {
+      const isSuccess = item.result === true
+      const strokeColor = isSuccess ? '#67c23a' : '#f56c6c'
+      node.setAttrByPath('body/stroke', strokeColor)
+      node.setAttrByPath('body/strokeWidth', 3)
+    }
+  })
+}
+
+function clearExecutionHighlight() {
+  if (!graph) return
+  graph.getNodes().forEach(node => {
+    node.setAttrByPath('body/stroke', '#ccc')
+    node.setAttrByPath('body/strokeWidth', 1)
+  })
+}
+
+function initExecGraph() {
+  if (!execGraphContainer.value || !graph) return
+  if (execGraph) {
+    execGraph.dispose()
+    execGraph = null
+  }
+  execGraph = new Graph({
+    container: execGraphContainer.value,
+    width: execGraphContainer.value.clientWidth,
+    height: 420,
+    background: { color: '#fafafa' },
+    grid: { size: 10, visible: true, type: 'dot' },
+    interacting: false,
+    panning: false,
+    mousewheel: false
+  })
+  const cells = graph.toJSON().cells || []
+  if (cells.length) {
+    execGraph.fromJSON({ cells })
+    if (execResult.value && execResult.value.nodeResults) {
+      execResult.value.nodeResults.forEach(item => {
+        const node = execGraph.getNodes().find(n => {
+          const data = n.getData() || {}
+          return data.nodeId === item.nodeId
+        })
+        if (node) {
+          const isSuccess = item.result === true
+          node.setAttrByPath('body/fill', isSuccess ? '#f0f9eb' : '#fef0f0')
+          node.setAttrByPath('body/stroke', isSuccess ? '#67c23a' : '#f56c6c')
+          node.setAttrByPath('body/strokeWidth', 3)
+          node.setAttrByPath('label/fill', isSuccess ? '#67c23a' : '#f56c6c')
+        }
+      })
+    }
+    execGraph.zoomToFit({ padding: 20 })
+  }
+}
+
+function destroyExecGraph() {
+  if (execGraph) {
+    execGraph.dispose()
+    execGraph = null
+  }
 }
 
 function deleteSelected() {
@@ -1018,6 +1098,7 @@ function applyNodeProps() {
   selectedNode.value.setData(data)
   const labelText = data.nodeType === 'CONDITION' ? getConditionLabel(data) : (selectedNodeData.nodeName || data.nodeType)
   selectedNode.value.setAttrByPath('label/text', labelText)
+  clearExecutionHighlight()
   ElMessage.success('属性已应用')
 }
 
@@ -1027,9 +1108,17 @@ async function executeChain() {
     return
   }
   try {
-    const res = await executeChainApi({ chainId: currentChain.value.id })
+    const res = await executeChainApi(currentChain.value.id)
     execResult.value = res.data
     execDialogVisible.value = true
+    if (res.data && res.data.nodeResults) {
+      highlightExecutionResult(res.data.nodeResults)
+    }
+    nextTick(() => {
+      setTimeout(() => {
+        initExecGraph()
+      }, 150)
+    })
   } catch (e) {
     ElMessage.error('执行失败: ' + e.message)
   }
