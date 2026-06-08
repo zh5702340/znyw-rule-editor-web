@@ -65,6 +65,7 @@
       <div class="toolbar">
         <el-button type="primary" size="small" :icon="CircleCheck" @click="saveCurrentChain">保存</el-button>
         <el-button type="success" size="small" :icon="VideoPlay" @click="executeChain">执行</el-button>
+        <el-button type="warning" size="small" :icon="CirclePlus" @click="openSimulateDialog" title="模拟执行">模拟</el-button>
         <el-button size="small" :icon="Brush" @click="clearExecutionHighlight" title="清除执行高亮">清除高亮</el-button>
         <el-divider direction="vertical" />
         <el-button size="small" :icon="RefreshLeft" :disabled="!canUndo" @click="undo" title="撤销 (Ctrl+Z)" />
@@ -199,19 +200,34 @@
         <el-table :data="execResult.nodeResults" size="small" style="margin-top: 12px;">
           <el-table-column prop="nodeId" label="节点ID" width="160" show-overflow-tooltip />
           <el-table-column prop="nodeName" label="节点名称" width="80" />
-          <el-table-column prop="result" label="结果" width="60" align="center">
+          <el-table-column prop="passed" label="结果" width="60" align="center">
             <template #default="scope">
               <el-tag
-                :type="scope.row.result === true ? 'success' : (scope.row.result === false ? 'danger' : 'info')"
+                :type="scope.row.passed === true ? 'success' : (scope.row.passed === false ? 'danger' : 'info')"
                 size="small"
               >
-                {{ scope.row.result === true ? '是' : (scope.row.result === false ? '否' : '-') }}
+                {{ scope.row.passed === true ? '是' : (scope.row.passed === false ? '否' : '-') }}
               </el-tag>
             </template>
           </el-table-column>
           <el-table-column prop="message" label="消息" show-overflow-tooltip />
         </el-table>
       </div>
+    </el-dialog>
+
+    <!-- 模拟执行选择弹窗 -->
+    <el-dialog v-model="simulateDialogVisible" title="模拟执行" width="360px">
+      <div style="text-align: center; padding: 16px 0;">
+        <p style="margin-bottom: 16px; color: #666;">请选择模拟类型：</p>
+        <el-radio-group v-model="simulateType" size="large">
+          <el-radio-button label="ALL_PASS">全通过</el-radio-button>
+          <el-radio-button label="PARTIAL_PASS">部分通过</el-radio-button>
+        </el-radio-group>
+      </div>
+      <template #footer>
+        <el-button @click="simulateDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="doSimulate">确定</el-button>
+      </template>
     </el-dialog>
 
     <!-- 快捷键提示弹窗 -->
@@ -238,9 +254,9 @@ import {
   CircleCheck, VideoPlay, RefreshLeft, RefreshRight,
   CopyDocument, DocumentCopy, Delete, FullScreen,
   ZoomIn, ZoomOut, Aim, ScaleToOriginal,
-  DeleteFilled, QuestionFilled, Plus, Edit, Brush
+  DeleteFilled, QuestionFilled, Plus, Edit, Brush, CirclePlus
 } from '@element-plus/icons-vue'
-import { listChains, getChainDetail, saveChain, updateChain, deleteChain, executeChain as executeChainApi, listSignals } from '../api/ruleEngine'
+import { listChains, getChainDetail, saveChain, updateChain, deleteChain, executeChain as executeChainApi, simulateChain as simulateChainApi, listSignals } from '../api/ruleEngine'
 import { getDeviceTreeStructure } from '../api/deviceTree'
 
 const graphContainer = ref(null)
@@ -297,6 +313,9 @@ const execDialogVisible = ref(false)
 const execResult = ref(null)
 const execGraphContainer = ref(null)
 let execGraph = null
+
+const simulateDialogVisible = ref(false)
+const simulateType = ref('ALL_PASS')
 
 const canUndo = ref(false)
 const canRedo = ref(false)
@@ -895,7 +914,7 @@ function highlightExecutionResult(nodeResults) {
       return data.nodeId === item.nodeId
     })
     if (node) {
-      const isSuccess = item.result === true
+      const isSuccess = item.passed === true
       const strokeColor = isSuccess ? '#67c23a' : '#f56c6c'
       node.setAttrByPath('body/stroke', strokeColor)
       node.setAttrByPath('body/strokeWidth', 3)
@@ -937,7 +956,7 @@ function initExecGraph() {
           return data.nodeId === item.nodeId
         })
         if (node) {
-          const isSuccess = item.result === true
+          const isSuccess = item.passed === true
           node.setAttrByPath('body/fill', isSuccess ? '#f0f9eb' : '#fef0f0')
           node.setAttrByPath('body/stroke', isSuccess ? '#67c23a' : '#f56c6c')
           node.setAttrByPath('body/strokeWidth', 3)
@@ -1121,6 +1140,34 @@ async function executeChain() {
     })
   } catch (e) {
     ElMessage.error('执行失败: ' + e.message)
+  }
+}
+
+function openSimulateDialog() {
+  if (!currentChain.value.id) {
+    ElMessage.warning('请先保存规则链')
+    return
+  }
+  simulateType.value = 'ALL_PASS'
+  simulateDialogVisible.value = true
+}
+
+async function doSimulate() {
+  simulateDialogVisible.value = false
+  try {
+    const res = await simulateChainApi(currentChain.value.id, simulateType.value)
+    execResult.value = res.data
+    execDialogVisible.value = true
+    if (res.data && res.data.nodeResults) {
+      highlightExecutionResult(res.data.nodeResults)
+    }
+    nextTick(() => {
+      setTimeout(() => {
+        initExecGraph()
+      }, 150)
+    })
+  } catch (e) {
+    ElMessage.error('模拟执行失败: ' + e.message)
   }
 }
 

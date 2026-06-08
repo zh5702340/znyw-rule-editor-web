@@ -24,6 +24,10 @@ export function executeChain(chainId) {
   return request.post(`/ruleEngine/chain/execute/${chainId}`, {})
 }
 
+export function simulateChain(chainId, simulateType) {
+  return request.post(`/ruleEngine/chain/simulate/${chainId}?simulateType=${simulateType}`)
+}
+
 export function listSignals(deviceCodePath) {
   return request.get('/ruleEngine/signal/list', { params: { deviceCodePath } })
 }
