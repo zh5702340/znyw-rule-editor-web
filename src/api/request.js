@@ -1,10 +1,10 @@
 import axios from 'axios'
 
 const request = axios.create({
-  baseURL: '',
+  baseURL: '/pro-api',
   timeout: 30000,
   headers: {
-    'Content-Type': 'application/json'
+    'Content-Type': 'application/json;charset=utf-8'
   }
 })
 

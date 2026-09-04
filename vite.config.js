@@ -8,13 +8,16 @@ export default defineConfig({
     port: 8869,
     host: '0.0.0.0',
     proxy: {
+      '/pro-api': {
+        target: 'http://127.0.0.1:9206',
+        changeOrigin: true,
+        ws: true,
+        rewrite: (path) => path.replace(/^\/pro-api/, '')
+      },
       '/openApi': {
         target: 'http://127.0.0.1:9206',
-        changeOrigin: true
-      },
-      '/ruleEngine': {
-        target: 'http://127.0.0.1:9206',
-        changeOrigin: true
+        changeOrigin: true,
+        ws: true
       }
     }
   }
