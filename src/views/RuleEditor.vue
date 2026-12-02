@@ -257,7 +257,7 @@
                 <el-form-item v-if="conditionConfig.signalTimeMode === 'BEFORE' || conditionConfig.signalTimeMode === 'AROUND'" label="故障前">
                   <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
                     <span>前</span>
-                    <el-input-number v-model="conditionConfig.signalTimeBeforeOffset" :precision="0" :min="1" :controls="false" placeholder="N" style="flex: 1;" />
+                    <el-input-number v-model="conditionConfig.signalTimeBeforeOffset" :precision="0" :min="1" :max="conditionConfig.signalTimeBeforeUnit === 'MINUTE' ? 60 : 3600" :controls="false" placeholder="N" style="flex: 1;" />
                     <el-select v-model="conditionConfig.signalTimeBeforeUnit" style="width: 90px;">
                       <el-option label="秒" value="SECOND" />
                       <el-option label="分钟" value="MINUTE" />
@@ -267,7 +267,7 @@
                 <el-form-item v-if="conditionConfig.signalTimeMode === 'AFTER' || conditionConfig.signalTimeMode === 'AROUND'" label="故障后">
                   <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
                     <span>后</span>
-                    <el-input-number v-model="conditionConfig.signalTimeAfterOffset" :precision="0" :min="1" :controls="false" placeholder="M" style="flex: 1;" />
+                    <el-input-number v-model="conditionConfig.signalTimeAfterOffset" :precision="0" :min="1" :max="conditionConfig.signalTimeAfterUnit === 'MINUTE' ? 60 : 3600" :controls="false" placeholder="M" style="flex: 1;" />
                     <el-select v-model="conditionConfig.signalTimeAfterUnit" style="width: 90px;">
                       <el-option label="秒" value="SECOND" />
                       <el-option label="分钟" value="MINUTE" />
@@ -3475,6 +3475,11 @@ function validateSignalTimeConfig() {
       }
       if (!validUnits.includes(config[unitField])) {
         ElMessage.warning(`条件节点“${node.getData()?.nodeName || '未命名条件'}”的${label}单位只能为秒或分钟`)
+        return false
+      }
+      const seconds = config[offsetField] * (config[unitField] === 'MINUTE' ? 60 : 1)
+      if (seconds > 3600) {
+        ElMessage.warning(`条件节点“${node.getData()?.nodeName || '未命名条件'}”的${label}时间窗口不能超过60分钟`)
         return false
       }
     }
