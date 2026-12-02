@@ -244,6 +244,37 @@
               <el-form-item label="信号码标">
                 <el-input v-model="conditionConfig.signalCode" disabled placeholder="选择信号后显示" />
               </el-form-item>
+              <!-- 设备链非首条件节点支持按故障时刻偏移取信号值 -->
+              <template v-if="showSignalTimeConfig">
+                <el-form-item label="信号时间">
+                  <el-select v-model="conditionConfig.signalTimeMode" style="width: 100%">
+                    <el-option label="故障时" value="FAULT" />
+                    <el-option label="故障前" value="BEFORE" />
+                    <el-option label="故障后" value="AFTER" />
+                    <el-option label="故障前后" value="AROUND" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item v-if="conditionConfig.signalTimeMode === 'BEFORE' || conditionConfig.signalTimeMode === 'AROUND'" label="故障前">
+                  <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
+                    <span>前</span>
+                    <el-input-number v-model="conditionConfig.signalTimeBeforeOffset" :precision="0" :min="1" :controls="false" placeholder="N" style="flex: 1;" />
+                    <el-select v-model="conditionConfig.signalTimeBeforeUnit" style="width: 90px;">
+                      <el-option label="秒" value="SECOND" />
+                      <el-option label="分钟" value="MINUTE" />
+                    </el-select>
+                  </div>
+                </el-form-item>
+                <el-form-item v-if="conditionConfig.signalTimeMode === 'AFTER' || conditionConfig.signalTimeMode === 'AROUND'" label="故障后">
+                  <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
+                    <span>后</span>
+                    <el-input-number v-model="conditionConfig.signalTimeAfterOffset" :precision="0" :min="1" :controls="false" placeholder="M" style="flex: 1;" />
+                    <el-select v-model="conditionConfig.signalTimeAfterUnit" style="width: 90px;">
+                      <el-option label="秒" value="SECOND" />
+                      <el-option label="分钟" value="MINUTE" />
+                    </el-select>
+                  </div>
+                </el-form-item>
+              </template>
               <el-form-item label="运算符">
                 <el-select v-model="conditionConfig.operator" placeholder="选择运算符" style="width: 100%">
                   <el-option label=">" value=">" />
@@ -1238,7 +1269,16 @@ function formatFaultTime(time) {
 const selectedNode = ref(null)
 const selectedNodeData = reactive({ nodeName: '', nodeType: '', description: '', isRootCause: 0, isPowerFailureCause: 0, isStart: 0, handleSuggestion: '' })
 const isLogicNode = computed(() => selectedNodeData.nodeType === 'AND' || selectedNodeData.nodeType === 'OR')
+const graphStructureVersion = ref(0)
+const SIGNAL_TIME_DEFAULT_CONFIG = {
+  signalTimeMode: 'FAULT',
+  signalTimeBeforeOffset: 1,
+  signalTimeBeforeUnit: 'SECOND',
+  signalTimeAfterOffset: 1,
+  signalTimeAfterUnit: 'SECOND'
+}
 const conditionConfig = reactive({
+  ...SIGNAL_TIME_DEFAULT_CONFIG,
   deviceCode: '',
   deviceCodePath: '',
   deviceName: '',
@@ -1251,6 +1291,26 @@ const conditionConfig = reactive({
   minValue: null,
   maxValue: null,
   refChainIds: []
+})
+
+// 首条件节点是唯一 START 节点唯一直连的 CONDITION；结构不合法时不认定首节点
+function getStartConditionNode() {
+  if (!graph) return null
+  const startNodes = graph.getNodes().filter(n => n.getData()?.nodeType === 'START')
+  if (startNodes.length !== 1) return null
+  const outgoingEdges = graph.getOutgoingEdges(startNodes[0]) || []
+  if (outgoingEdges.length !== 1) return null
+  const target = outgoingEdges[0].getTargetCell()
+  return target?.isNode() && target.getData()?.nodeType === 'CONDITION' ? target : null
+}
+
+const showSignalTimeConfig = computed(() => {
+  // 画布连线变化后重新判断当前节点是否为首条件节点
+  graphStructureVersion.value
+  return currentChain.value.chainType === 'DEVICE' &&
+    selectedNodeData.nodeType === 'CONDITION' &&
+    selectedNode.value &&
+    getStartConditionNode()?.id !== selectedNode.value.id
 })
 const subChainConfig = reactive({ refChainId: null })
 const chainOptions = ref([])
@@ -1521,8 +1581,9 @@ function initGraph() {
     canRedo.value = graph.canRedo()
   })
 
-  // 监听画布内容变化，标记为未保存
+  // 监听画布内容变化，标记为未保存并刷新首条件节点判断
   const markDirty = () => {
+    graphStructureVersion.value++
     if (ignoreDirtyMark.value) return
     isDirty.value = true
   }
@@ -1617,8 +1678,8 @@ function initGraph() {
       if (data.nodeType === 'CONDITION' && data.configJson) {
         const cfg = typeof data.configJson === 'string' ? JSON.parse(data.configJson) : data.configJson
         // 补齐全部字段默认值：新增节点的 configJson 只含 operator/targetType 等少数字段，
-        // 缺少的字段（设备、信号、目标值等）必须用空默认值覆盖，避免残留上一个选中节点的配置
-        const mergedCfg = { deviceCode: '', deviceCodePath: '', deviceName: '', signalCode: '', signalName: '', operator: '==', targetValue: '', simulateTargetValue: '', targetType: 'CONSTANT', minValue: null, maxValue: null, refChainIds: [], ...cfg }
+        // 缺少的字段（设备、信号、目标值、信号时间等）必须用默认值覆盖，避免残留上一个选中节点的配置
+        const mergedCfg = { ...SIGNAL_TIME_DEFAULT_CONFIG, deviceCode: '', deviceCodePath: '', deviceName: '', signalCode: '', signalName: '', operator: '==', targetValue: '', simulateTargetValue: '', targetType: 'CONSTANT', minValue: null, maxValue: null, refChainIds: [], ...cfg }
         // 兼容旧版单值 refChainId：自动转为 refChainIds 数组
         if (mergedCfg.refChainId && (!mergedCfg.refChainIds || !mergedCfg.refChainIds.length)) {
           mergedCfg.refChainIds = [mergedCfg.refChainId]
@@ -1637,9 +1698,9 @@ function initGraph() {
       } else if (data.nodeType === 'SUB_CHAIN') {
         const cfg = data.configJson ? (typeof data.configJson === 'string' ? JSON.parse(data.configJson) : data.configJson) : {}
         subChainConfig.refChainId = cfg.refChainId || null
-        Object.assign(conditionConfig, { deviceCode: '', deviceCodePath: '', deviceName: '', signalCode: '', signalName: '', operator: '==', targetValue: '', simulateTargetValue: '', targetType: 'CONSTANT', minValue: null, maxValue: null, refChainIds: [] })
+        Object.assign(conditionConfig, { ...SIGNAL_TIME_DEFAULT_CONFIG, deviceCode: '', deviceCodePath: '', deviceName: '', signalCode: '', signalName: '', operator: '==', targetValue: '', simulateTargetValue: '', targetType: 'CONSTANT', minValue: null, maxValue: null, refChainIds: [] })
       } else {
-        Object.assign(conditionConfig, { deviceCode: '', deviceCodePath: '', deviceName: '', signalCode: '', signalName: '', operator: '==', targetValue: '', simulateTargetValue: '', targetType: 'CONSTANT', minValue: null, maxValue: null, refChainIds: [] })
+        Object.assign(conditionConfig, { ...SIGNAL_TIME_DEFAULT_CONFIG, deviceCode: '', deviceCodePath: '', deviceName: '', signalCode: '', signalName: '', operator: '==', targetValue: '', simulateTargetValue: '', targetType: 'CONSTANT', minValue: null, maxValue: null, refChainIds: [] })
         subChainConfig.refChainId = null
       }
     } else {
@@ -2314,6 +2375,16 @@ function onChainTypeChange() {
 }
 
 async function toggleStatus(row) {
+  // 启用当前已加载的规则链时，先按画布最新配置执行与保存一致的信号时间校验；
+  // 其他规则链不在当前画布中，不做假校验，由后端启停校验兜底。
+  if (row.status === 1 && graph && currentChain.value.id && currentChain.value.id === row.id) {
+    syncSelectedNodePropsToData()
+    normalizeStartConditionSignalTime()
+    if (!validateSignalTimeConfig()) {
+      row.status = 0
+      return
+    }
+  }
   try {
     await changeChainStatus(row.id, row.status)
     ElMessage.success('状态更新成功')
@@ -2586,7 +2657,7 @@ function addNode(type, x, y, parentNode = null) {
       nodeName: nodeName,
       isStart: 0,
       configJson: type === 'CONDITION'
-        ? JSON.stringify({ operator: '==', targetType: 'CONSTANT', refChainIds: [] })
+        ? JSON.stringify({ ...SIGNAL_TIME_DEFAULT_CONFIG, operator: '==', targetType: 'CONSTANT', refChainIds: [] })
         : (type === 'SUB_CHAIN' ? JSON.stringify({ refChainId: null }) : null)
     }
   })
@@ -3308,6 +3379,109 @@ function showShortcutHelp() {
   shortcutDialogVisible.value = true
 }
 
+// 非首节点成为首节点后，隐藏控件前遗留的模式必须同步归一为“故障时”，其他条件节点保持不变
+function normalizeStartConditionSignalTime() {
+  if (currentChain.value.chainType !== 'DEVICE') return
+  const firstCondition = getStartConditionNode()
+  const rawConfig = firstCondition?.getData()?.configJson
+  if (!rawConfig) return
+  let config
+  try {
+    config = typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig
+  } catch (e) {
+    return
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return
+  if (config.signalTimeMode === 'FAULT') return
+  config.signalTimeMode = 'FAULT'
+  const data = { ...firstCondition.getData(), configJson: JSON.stringify(config) }
+  firstCondition.setData(data)
+  if (selectedNode.value?.id === firstCondition.id) {
+    conditionConfig.signalTimeMode = 'FAULT'
+  }
+}
+
+/**
+ * 保存或启用前校验信号时间配置。
+ * 使用非“故障时”的设备链要求严格的首节点结构；被停送电链引用不影响此处的校验规则。
+ */
+function validateSignalTimeConfig() {
+  const conditionNodes = graph.getNodes().filter(n => n.getData()?.nodeType === 'CONDITION')
+  const configMap = new Map()
+  conditionNodes.forEach(node => {
+    const rawConfig = node.getData()?.configJson
+    let config = {}
+    if (rawConfig) {
+      try {
+        config = typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig
+      } catch (e) {
+        config = {}
+      }
+    }
+    configMap.set(node, config || {})
+  })
+  const getMode = node => configMap.get(node)?.signalTimeMode || 'FAULT'
+
+  if (currentChain.value.chainType !== 'DEVICE') {
+    const invalidNode = conditionNodes.find(node => getMode(node) !== 'FAULT')
+    if (invalidNode) {
+      ElMessage.warning(`非设备规则链的条件节点“${invalidNode.getData()?.nodeName || '未命名条件'}”不支持信号时间配置，请改为“故障时”`)
+      return false
+    }
+    return true
+  }
+
+  const hasCustomSignalTime = conditionNodes.some(node => getMode(node) !== 'FAULT')
+  if (!hasCustomSignalTime) return true
+
+  const startNodes = graph.getNodes().filter(n => n.getData()?.nodeType === 'START')
+  if (startNodes.length !== 1) {
+    ElMessage.warning('使用信号时间配置的设备链必须且只能有一个 START 节点')
+    return false
+  }
+  const outgoingEdges = graph.getOutgoingEdges(startNodes[0]) || []
+  const firstCondition = outgoingEdges.length === 1 ? outgoingEdges[0].getTargetCell() : null
+  if (!firstCondition?.isNode() || firstCondition.getData()?.nodeType !== 'CONDITION') {
+    ElMessage.warning('START 节点必须且只能直连一个 CONDITION 首条件节点')
+    return false
+  }
+  if (getMode(firstCondition) !== 'FAULT') {
+    ElMessage.warning('设备链首条件节点的信号时间必须为“故障时”')
+    return false
+  }
+
+  const validModes = ['FAULT', 'BEFORE', 'AFTER', 'AROUND']
+  const validUnits = ['SECOND', 'MINUTE']
+  for (const node of conditionNodes) {
+    const mode = getMode(node)
+    if (!validModes.includes(mode)) {
+      ElMessage.warning(`条件节点“${node.getData()?.nodeName || '未命名条件'}”的信号时间模式不合法`)
+      return false
+    }
+    if (mode === 'FAULT') continue
+
+    const config = configMap.get(node)
+    const requiredGroups = []
+    if (mode === 'BEFORE' || mode === 'AROUND') {
+      requiredGroups.push(['signalTimeBeforeOffset', 'signalTimeBeforeUnit', '故障前'])
+    }
+    if (mode === 'AFTER' || mode === 'AROUND') {
+      requiredGroups.push(['signalTimeAfterOffset', 'signalTimeAfterUnit', '故障后'])
+    }
+    for (const [offsetField, unitField, label] of requiredGroups) {
+      if (!Number.isInteger(config[offsetField]) || config[offsetField] <= 0) {
+        ElMessage.warning(`条件节点“${node.getData()?.nodeName || '未命名条件'}”的${label}偏移必须为正整数`)
+        return false
+      }
+      if (!validUnits.includes(config[unitField])) {
+        ElMessage.warning(`条件节点“${node.getData()?.nodeName || '未命名条件'}”的${label}单位只能为秒或分钟`)
+        return false
+      }
+    }
+  }
+  return true
+}
+
 async function saveCurrentChain() {
   if (!currentChain.value.ruleName) {
     ElMessage.warning('请先新建或加载一个规则链')
@@ -3324,6 +3498,8 @@ async function saveCurrentChain() {
 
   // 保存前先把右侧面板的属性同步到节点，防止用户忘记点「应用」
   syncSelectedNodePropsToData()
+  normalizeStartConditionSignalTime()
+  if (!validateSignalTimeConfig()) return false
   console.log('[saveCurrentChain] 规则链:', currentChain.value.ruleName || currentChain.value.ruleCode || currentChain.value.id, '保存前画布节点数:', graph.getNodes().length)
 
   const nodes = []
@@ -3412,6 +3588,9 @@ function syncSelectedNodePropsToData() {
     selectedNode.value.setAttrByPath('body/fill', getNodeColor(data.nodeType))
   }
   if (data.nodeType === 'CONDITION') {
+    if (currentChain.value.chainType === 'DEVICE' && getStartConditionNode()?.id === selectedNode.value.id) {
+      conditionConfig.signalTimeMode = 'FAULT'
+    }
     data.configJson = JSON.stringify({ ...conditionConfig })
   } else if (data.nodeType === 'SUB_CHAIN') {
     data.configJson = JSON.stringify({ ...subChainConfig })
